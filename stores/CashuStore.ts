@@ -138,6 +138,12 @@ const isMeltTimeout = (error: any) => error?.name === MELT_TIMEOUT;
 // the stopped sweep's token included, as before #5579.
 const OFFLINE_SWEEP_WAIT_MS = 30000;
 
+// The message of CDK's Error::Timeout, which a claim gets when the mint does
+// not answer in time (for a swap, within the mint's NUT-19 window). It has no
+// protocol code (50000 over the FFI), so the native modules reject it as
+// GENERIC_ERROR and mapCDKError maps it to Generic
+const CDK_TIMEOUT_MESSAGE = 'Operation timeout';
+
 // Saga recovery runs per mint once each time the wallet loads; a mint where
 // it throws or leaves failed or skipped sagas is tried this many times in all,
 // at least this far apart (Activity checks pending items more than once on
@@ -7101,7 +7107,19 @@ export default class CashuStore {
                         e?.message
                     );
 
-                    if (e.type === 'Network') {
+                    // A claim that timed out (CDK_TIMEOUT_MESSAGE) is
+                    // handled like a Network error: the mint may have
+                    // received the swap, and each of its other tokens would
+                    // wait as long. When the connection hangs, every mint
+                    // times out and the queue stays as it was, as when the
+                    // device is offline. Other Generic errors are not
+                    // handled this way: a flagged token holds recovery back
+                    // on its mint while it is queued, and an error that
+                    // persists keeps it queued
+                    if (
+                        e.type === 'Network' ||
+                        e.message === CDK_TIMEOUT_MESSAGE
+                    ) {
                         // Keep the token, and skip the rest of its mint's
                         // tokens for this sweep. CDK reports a mint that
                         // refuses the connection or fails DNS as "Http
